@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#262421">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Pause &amp; Reflect</title>
+<style>
+  :root { --light:#f0d9b5; --dark:#b58863; --bg:#262421; --fg:#eee; --accent:#6aa84f; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; min-height:100%; background:var(--bg); color:var(--fg);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  body { display:flex; flex-direction:column; align-items:center; padding:env(safe-area-inset-top) 8px env(safe-area-inset-bottom); }
+  header { width:100%; max-width:560px; display:flex; justify-content:space-between; align-items:center; padding:8px 4px; font-size:14px; }
+  header h1 { font-size:18px; margin:0; }
+  #prompt { width:100%; max-width:560px; min-height:64px; padding:10px 12px; border-radius:8px; background:#33302c; font-size:17px; line-height:1.35; }
+  #prompt .cand { font-weight:700; color:#ffb74d; }
+  #prompt.ok { background:#2f4a27; } #prompt.bad { background:#5a2b29; }
+  #boardWrap { width:100%; max-width:560px; margin:10px 0; }
+  #boardWrap.analysis #board { outline:4px dashed #ffb74d; outline-offset:-4px; }
+  #line { width:100%; max-width:560px; min-height:24px; margin-bottom:8px; font-size:17px; font-weight:600; color:#ffb74d; text-align:center; }
+  #tag { text-align:center; font-size:12px; letter-spacing:.1em; color:#ffb74d; height:16px; }
+  #board { width:100%; aspect-ratio:1; display:grid; grid-template-columns:repeat(8,1fr); grid-template-rows:repeat(8,1fr);
+    border-radius:4px; overflow:hidden; user-select:none; touch-action:manipulation; }
+  .sq { position:relative; display:flex; align-items:center; justify-content:center; font-size:min(9.5vw,52px); line-height:1; cursor:pointer; }
+  .sq.l { background:var(--light); } .sq.d { background:var(--dark); }
+  .sq.last::before, .sq.cand::before, .sq.sel::before, .sq.hint::before { content:""; position:absolute; inset:0; }
+  .sq.last::before { background:rgba(255,235,59,.45); }
+  .sq.cand::before { background:rgba(255,152,0,.55); }
+  .sq.sel::before { background:rgba(106,168,79,.6); }
+  .sq.hint::before { background:rgba(66,165,245,.6); }
+  .sq.dot::after { content:""; position:absolute; width:28%; height:28%; border-radius:50%; background:rgba(0,0,0,.25); }
+  .sq.dot.cap::after { width:90%; height:90%; background:none; border:4px solid rgba(0,0,0,.25); }
+  .sq span { position:relative; z-index:1; }
+  .w { color:#fff; text-shadow:0 0 2px #000,0 0 2px #000,0 0 1px #000; }
+  .b { color:#111; text-shadow:0 0 1px #fff; }
+  .coord { position:absolute; font-size:10px; z-index:1; opacity:.8; font-family:sans-serif; font-style:normal; }
+  .coord.f { right:2px; bottom:1px; } .coord.r { left:2px; top:1px; }
+  .l .coord { color:var(--dark); } .d .coord { color:var(--light); }
+  #controls { width:100%; max-width:560px; display:flex; gap:8px; flex-wrap:wrap; }
+  button, select { flex:1; min-width:90px; padding:12px; font-size:16px; border:0; border-radius:8px; background:#4a4640; color:var(--fg); }
+  button.primary { background:var(--accent); color:#fff; font-weight:600; }
+  button:disabled { opacity:.4; }
+  #meta { width:100%; max-width:560px; font-size:13px; opacity:.75; padding:6px 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>♞ Pause &amp; Reflect</h1>
+  <div id="stats"></div>
+</header>
+<div id="prompt">Loading puzzles…</div>
+<div id="boardWrap" class="analysis"><div id="tag"></div><div id="board"></div></div>
+<div id="line"></div>
+<div id="controls">
+  <button id="resetBtn" class="primary" disabled>↺ Reset board</button>
+  <button id="hintBtn" disabled>Hint</button>
+  <button id="showBtn" disabled>Show solution</button>
+  <button id="nextBtn">Next puzzle</button>
+  <select id="level" aria-label="Difficulty">
+    <option value="0-1200">Beginner (&lt;1200)</option>
+    <option value="1200-1600">Improver (1200–1600)</option>
+    <option value="1600-2000" selected>Club (1600–2000)</option>
+    <option value="2000-2400">Strong (2000–2400)</option>
+    <option value="2400-4000">Expert (2400+)</option>
+    <option value="0-4000">Any</option>
+  </select>
+</div>
+<div id="meta"></div>
+
+<script src="chess.min.js"></script>
+<script>
+const GLYPH = { p:'♟', n:'♞', b:'♝', r:'♜', q:'♛', k:'♚' };
+const $ = id => document.getElementById(id);
+
+let puzzles = [];
+let game, moves, step, solverColor, flipped, selected = null, legalTargets = [];
+let shown, lineSans = [];
+let lastMove = null, candSq = null, hintSq = null, puzzleInfo = null, startFen = null, replyTimer = null;
+let phase = 'idle';       // idle | candidate | solving | done
+let mistakes = 0;
+let stats = JSON.parse(localStorage.getItem('pr_stats') || '{"solved":0,"streak":0,"best":0}');
+
+const renderStats = () => $('stats').textContent = `Solved ${stats.solved} · Streak ${stats.streak} · Best ${stats.best}`;
+const saveStats = () => { localStorage.setItem('pr_stats', JSON.stringify(stats)); renderStats(); };
+const uciToMove = u => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+function setPrompt(html, cls = '') { const p = $('prompt'); p.innerHTML = html; p.className = cls; }
+
+async function load() {
+  const res = await fetch('puzzles.json');
+  puzzles = await res.json();
+  renderStats();
+  nextPuzzle();
+}
+
+function nextPuzzle() {
+  hintSq = null;
+  const [lo, hi] = $('level').value.split('-').map(Number);
+  const pool = puzzles.filter(p => p[3] >= lo && p[3] < hi);
+  startPuzzle(pool.length ? pool[Math.floor(Math.random() * pool.length)] : puzzles[0]);
+}
+
+function startPuzzle([id, fen, mv, rating, themes]) {
+  game = new Chess(fen);
+  moves = mv.split(' ');
+  startFen = fen;
+  const mover = game.turn();         // you: the side about to play the unsafe move
+  solverColor = mover === 'w' ? 'b' : 'w';
+  flipped = mover === 'b';
+  puzzleInfo = { id, rating, themes, san: new Chess(fen).move(uciToMove(moves[0])).san,
+                 moverName: mover === 'w' ? 'White' : 'Black', solverName: solverColor === 'w' ? 'White' : 'Black' };
+  $('meta').textContent = `Rating ${rating} · puzzle ${id}`;
+  resetBoard();
+}
+
+// The board shown never changes. `game` is a hidden copy that tracks the line you enter.
+// You tap from-square then to-square for every move, calculating the position in your head.
+function resetBoard() {
+  clearTimeout(replyTimer);
+  shown = new Chess(startFen);
+  game = new Chess(startFen);
+  const cm = game.move(uciToMove(moves[0]));
+  candSq = [cm.from, cm.to];
+  step = 1; mistakes = 0; hintSq = null; lineSans = [puzzleInfo.san];
+  selected = null; lastMove = null; phase = 'solving';
+  setPrompt(`You are ${puzzleInfo.moverName} and want to play <span class="cand">${puzzleInfo.san}</span> (orange).<br>Find ${puzzleInfo.solverName}'s refutation. The board won't move — tap the from and to squares of each move in your head.`);
+  $('tag').textContent = 'BOARD DOES NOT UPDATE – CALCULATE';
+  $('resetBtn').disabled = false; $('hintBtn').disabled = false; $('showBtn').disabled = false;
+  render();
+}
+
+function render() {
+  $('line').textContent = lineSans.join('  →  ');
+  const board = $('board'); board.innerHTML = '';
+  const pos = shown.board();
+  const targets = new Set();
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+    const rank = flipped ? 7 - r : r, file = flipped ? 7 - f : f;
+    const name = 'abcdefgh'[file] + (8 - rank);
+    const d = document.createElement('div');
+    d.className = 'sq ' + ((rank + file) % 2 === 0 ? 'l' : 'd');
+    d.dataset.sq = name;
+    if (lastMove && lastMove.includes(name)) d.classList.add('last');
+    if (candSq && candSq.includes(name)) d.classList.add('cand');
+    if (selected === name) d.classList.add('sel');
+    if (hintSq === name) d.classList.add('hint');
+    const pc = pos[rank][file];
+    if (targets.has(name)) { d.classList.add('dot'); if (pc) d.classList.add('cap'); }
+    if (pc) { const s = document.createElement('span'); s.className = pc.color; s.textContent = GLYPH[pc.type]; d.appendChild(s); }
+    if (f === 0) { const c = document.createElement('i'); c.className = 'coord r'; c.textContent = 8 - rank; d.appendChild(c); }
+    if (r === 7) { const c = document.createElement('i'); c.className = 'coord f'; c.textContent = 'abcdefgh'[file]; d.appendChild(c); }
+    board.appendChild(d);
+  }
+}
+
+$('board').addEventListener('click', e => {
+  const sq = e.target.closest('.sq');
+  if (sq) onSquare(sq.dataset.sq);
+});
+
+function onSquare(name) {
+  if (phase !== 'solving') return;
+  hintSq = null;
+  if (!selected) selected = name;
+  else if (selected === name) selected = null;
+  else { const from = selected; selected = null; attempt(from, name); return; }
+  render();
+}
+
+function attempt(from, to) {
+  const expected = moves[step];
+  const legal = game.moves({ verbose: true }).find(m => m.from === from && m.to === to);
+  const matches = from + to === expected.slice(0, 4);
+  const mates = legal && (() => { const g = new Chess(game.fen()); g.move({ from, to, promotion: 'q' }); return g.in_checkmate(); })();
+  if (!legal || !(matches || mates)) {
+    mistakes++;
+    setPrompt(`❌ ${from}–${to} isn't the refutation. Try again.`, 'bad');
+    render(); return;
+  }
+  const m = game.move({ from, to, promotion: (matches && expected[4]) || 'q' });
+  lineSans.push(m.san);
+  step++;
+  if (step >= moves.length || game.in_checkmate()) { render(); return finish(); }
+  phase = 'waiting';
+  setPrompt('✅ Correct… keep going.', 'ok'); render();
+  replyTimer = setTimeout(() => {
+    const r = game.move(uciToMove(moves[step]));
+    lineSans.push(r.san); step++;
+    if (step >= moves.length) { render(); return finish(); }
+    phase = 'solving';
+    setPrompt(`You'd reply ${r.san}. Now find ${puzzleInfo.solverName}'s next move.`); render();
+  }, 500);
+}
+
+function finish() {
+  phase = 'done';
+  stats.solved++;
+  if (mistakes === 0) { stats.streak++; stats.best = Math.max(stats.best, stats.streak); } else stats.streak = 0;
+  saveStats();
+  setPrompt(`🎉 Blunder avoided! ${puzzleInfo.san} fails.<br><small>Themes: ${puzzleInfo.themes.split(' ').join(', ')}</small>`, 'ok');
+  endAnalysis();
+}
+
+function endAnalysis() {
+  $('hintBtn').disabled = true; $('showBtn').disabled = true; $('resetBtn').disabled = true;
+  $('tag').textContent = 'MOVE NOT PLAYED';
+  selected = null; render();
+}
+
+function hint() {
+  if (phase !== 'solving') return;
+  hintSq = moves[step].slice(0, 2);
+  mistakes++;
+  render();
+}
+
+function showSolution() {
+  if (phase !== 'solving') return;
+  phase = 'done';
+  stats.streak = 0; saveStats();
+  const g = new Chess(game.fen()); const sans = [];
+  for (let i = step; i < moves.length; i++) sans.push(g.move(uciToMove(moves[i])).san);
+  setPrompt(`Solution from here: <b>${sans.join(' ')}</b>`, 'bad');
+  endAnalysis();
+}
+
+$('resetBtn').onclick = resetBoard;
+$('hintBtn').onclick = hint;
+$('showBtn').onclick = showSolution;
+$('nextBtn').onclick = nextPuzzle;
+$('level').onchange = nextPuzzle;
+
+load().catch(err => setPrompt('Could not load puzzles.json: ' + err.message + ' (serve via http, not file://)', 'bad'));
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
