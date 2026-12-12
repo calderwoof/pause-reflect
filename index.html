@@ -36,7 +36,7 @@
   .sq.hint::before { background:rgba(66,165,245,.6); }
   .sq.dot::after { content:""; position:absolute; width:28%; height:28%; border-radius:50%; background:rgba(0,0,0,.25); }
   .sq.dot.cap::after { width:90%; height:90%; background:none; border:4px solid rgba(0,0,0,.25); }
-  .sq span { position:relative; z-index:1; }
+  .sq span { position:relative; z-index:1; font-family:"Segoe UI Symbol","Apple Symbols","DejaVu Sans",sans-serif; }
   .w { color:#fff; text-shadow:0 0 2px #000,0 0 2px #000,0 0 1px #000; }
   .b { color:#111; text-shadow:0 0 1px #fff; }
   .coord { position:absolute; font-size:10px; z-index:1; opacity:.8; font-family:sans-serif; font-style:normal; }
@@ -75,7 +75,8 @@
 
 <script src="chess.min.js"></script>
 <script>
-const GLYPH = { p:'♟', n:'♞', b:'♝', r:'♜', q:'♛', k:'♚' };
+const GLYPH = Object.fromEntries(Object.entries({ p:'♟', n:'♞', b:'♝', r:'♜', q:'♛', k:'♚' })
+  .map(([k, v]) => [k, v + '\uFE0E']));   // U+FE0E forces text style; iOS otherwise draws the pawn as a colour emoji
 const $ = id => document.getElementById(id);
 
 let puzzles = [];
