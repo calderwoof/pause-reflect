@@ -1,4 +1,4 @@
-const CACHE = 'pause-reflect-v3';
+const CACHE = 'pause-reflect-v4';
 const ASSETS = ['./', './index.html', './chess.min.js', './puzzles.json', './manifest.webmanifest',
                 './icon.svg', './icon-192.png', './icon-512.png'];
 
