@@ -47,6 +47,7 @@
   button.primary { background:var(--accent); color:#fff; font-weight:600; }
   button:disabled { opacity:.4; }
   #meta { width:100%; max-width:560px; font-size:13px; opacity:.75; padding:6px 2px; }
+  #meta a { color:inherit; }
 </style>
 </head>
 <body>
@@ -115,7 +116,14 @@ function startPuzzle([id, fen, mv, rating, themes]) {
   flipped = mover === 'b';
   puzzleInfo = { id, rating, themes, san: new Chess(fen).move(uciToMove(moves[0])).san,
                  moverName: mover === 'w' ? 'White' : 'Black', solverName: solverColor === 'w' ? 'White' : 'Black' };
-  $('meta').textContent = `Rating ${rating} · puzzle ${id}`;
+  const meta = $('meta');
+  meta.textContent = `Rating ${rating} · puzzle `;
+  const puzzleLink = document.createElement('a');
+  puzzleLink.href = `https://lichess.org/training/${encodeURIComponent(id)}`;
+  puzzleLink.textContent = id;
+  puzzleLink.target = '_blank';
+  puzzleLink.rel = 'noopener noreferrer';
+  meta.appendChild(puzzleLink);
   resetBoard();
 }
 
